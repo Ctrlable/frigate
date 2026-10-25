@@ -1,7 +1,10 @@
 """Manages ffmpeg processes for camera frame capture."""
 
+import json
 import logging
 import queue
+import re
+import socket
 import subprocess as sp
 import threading
 import time
@@ -10,6 +13,8 @@ from datetime import UTC, datetime, timedelta
 from multiprocessing import Queue, Value
 from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
+from urllib.parse import quote, urlsplit
+from urllib.request import urlopen
 
 from frigate.camera import CameraMetrics
 from frigate.comms.inter_process import InterProcessRequestor
@@ -101,6 +106,22 @@ def capture_frames(
 
 
 STABLE_SECONDS = 30
+# while a camera is failing, check this often whether it answers again
+PROBE_SECONDS = 5
+PROBE_TIMEOUT = 1
+# after it answers again, retry this often for this long (its stream may lag)
+RECOVER_SECONDS = 60
+GO2RTC_API = "http://127.0.0.1:1984/api/streams?src="
+URL_HOST = re.compile(
+    r"([a-z][a-z0-9+.-]*)://(?:[^/\s]*@)?(\[[^\]]+\]|[^:/?#\s]+)(?::(\d+))?", re.I
+)
+DEFAULT_PORTS = {"rtsp": 554, "rtsps": 322, "rtmp": 1935, "http": 80, "https": 443}
+
+
+def _endpoint(m: re.Match) -> tuple[str, int] | None:
+    scheme = m.group(1).lower()
+    port = int(m.group(3)) if m.group(3) else DEFAULT_PORTS.get(scheme)
+    return (m.group(2).strip("[]"), port) if port else None
 
 
 class CameraWatchdog(threading.Thread):
@@ -140,6 +161,10 @@ class CameraWatchdog(threading.Thread):
         self.max_restart_backoff = max(60, self.sleeptime)
         self.detect_backoff = self.sleeptime
         self.detect_online_since: float | None = None
+        self._probe_endpoints: list[tuple[str, int]] | None = None
+        self._last_probe = 0.0
+        self._was_reachable: bool | None = None
+        self._recover_until = 0.0
         self.reconnect_timestamps = deque()
         self.stalls = stalls
         self.reconnects = reconnects
@@ -253,6 +278,72 @@ class CameraWatchdog(threading.Thread):
         self.logpipe.dump()
         self.logger.info("Restarting ffmpeg...")
         self.start_ffmpeg_detect()
+
+    def _camera_endpoints(self) -> list[tuple[str, int]]:
+        """The camera's own host/port; go2rtc restreams resolve via its API."""
+        if self._probe_endpoints is not None:
+            return self._probe_endpoints
+        found: set[tuple[str, int]] = set()
+        for inp in self.config.ffmpeg.inputs:
+            m = URL_HOST.search(inp.path)
+            if not m:
+                continue
+            if m.group(2) in ("127.0.0.1", "localhost") and m.group(3) == "8554":
+                stream = urlsplit(inp.path).path.lstrip("/")
+                try:
+                    with urlopen(GO2RTC_API + quote(stream), timeout=2) as r:
+                        producers = json.load(r).get("producers") or []
+                except Exception:
+                    return []  # go2rtc not answering yet; try again next probe
+                for producer in producers:
+                    pm = URL_HOST.search(producer.get("url") or "")
+                    if pm and (e := _endpoint(pm)):
+                        found.add(e)
+            elif e := _endpoint(m):
+                found.add(e)
+        self._probe_endpoints = sorted(found)
+        return self._probe_endpoints
+
+    def _camera_reachable(self) -> bool | None:
+        endpoints = self._camera_endpoints()
+        if not endpoints:
+            return None
+        for host, port in endpoints:
+            try:
+                socket.create_connection((host, port), timeout=PROBE_TIMEOUT).close()
+            except OSError:
+                return False
+        return True
+
+    def _check_camera_back(self, now: float) -> bool:
+        """While failing, probe the camera; True when it answers again after
+        being unreachable, and makes every ffmpeg process due for restart."""
+        if self.detect_online_since is not None:
+            self._was_reachable = None
+            self._recover_until = 0.0
+            return False
+        if now - self._last_probe < PROBE_SECONDS:
+            return False
+        if now < self._recover_until:
+            self._last_probe = now
+        elif self.detect_backoff <= self.sleeptime:
+            self._was_reachable = None
+            return False
+        else:
+            self._last_probe = now
+            reachable = self._camera_reachable()
+            was, self._was_reachable = self._was_reachable, reachable
+            if not (was is False and reachable):
+                return False
+            self._recover_until = now + RECOVER_SECONDS
+            self.logger.info(f"{self.config.name} is reachable again, reconnecting")
+        self.detect_backoff = self.sleeptime
+        for p in self.ffmpeg_other_processes:
+            p["started"] = 0
+            p["backoff"] = self.sleeptime
+        # give the new record process time to write its first segment
+        self.record_enable_time = datetime.now().astimezone(UTC)
+        return True
 
     def _grow_detect_backoff(self) -> None:
         self.detect_backoff = min(self.detect_backoff * 2, self.max_restart_backoff)
@@ -371,7 +462,10 @@ class CameraWatchdog(threading.Thread):
 
             # Check if enough time has passed to allow ffmpeg restart (backoff pacing)
             time_since_last_restart = now - last_restart_time
-            can_restart = time_since_last_restart >= self.detect_backoff
+            camera_back = self._check_camera_back(now)
+            can_restart = (
+                camera_back or time_since_last_restart >= self.detect_backoff
+            )
 
             if not self.capture_thread.is_alive():
                 self._send_detect_status("offline", now)
