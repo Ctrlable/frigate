@@ -8,8 +8,10 @@ import logging
 import os
 import random
 import string
+import threading
 from functools import reduce
 from pathlib import Path
+from time import monotonic as _monotonic
 from urllib.parse import unquote
 
 import numpy as np
@@ -895,10 +897,38 @@ def events_search(
     return JSONResponse(content=processed_events)
 
 
+_summary_guard = threading.Lock()
+_summary_locks: dict = {}
+_summary_cache: dict = {}
+SUMMARY_CACHE_SECONDS = 60
+
+
 @router.get("/events/summary", dependencies=[Depends(allow_any_authenticated())])
 def events_summary(
     params: EventsSummaryQueryParams = Depends(),
     allowed_cameras: list[str] = Depends(get_allowed_cameras_for_filter),
+):
+    # The full-history summary is expensive; run it once per parameter set
+    # and let identical concurrent or repeated calls share the result.
+    key = (
+        params.timezone,
+        params.has_clip,
+        params.has_snapshot,
+        tuple(sorted(allowed_cameras)),
+    )
+    with _summary_guard:
+        lock = _summary_locks.setdefault(key, threading.Lock())
+    with lock:
+        cached = _summary_cache.get(key)
+        if cached and _monotonic() - cached[0] < SUMMARY_CACHE_SECONDS:
+            return JSONResponse(content=cached[1])
+        result = _events_summary_query(params, allowed_cameras)
+        _summary_cache[key] = (_monotonic(), result)
+    return JSONResponse(content=result)
+
+
+def _events_summary_query(
+    params: EventsSummaryQueryParams, allowed_cameras: list[str]
 ):
     tz_name = params.timezone
     has_clip = params.has_clip
@@ -935,6 +965,8 @@ def events_summary(
 
     grouped: dict[tuple, dict] = {}
 
+    summary_data_keys = ("type", "max_severity", "recognized_license_plate")
+
     for period_start, period_end, period_offset in dst_periods:
         hours_offset = int(period_offset / 60 / 60)
         minutes_offset = int(period_offset / 60 - hours_offset * 60)
@@ -946,7 +978,10 @@ def events_summary(
                 Event.camera,
                 Event.label,
                 Event.sub_label,
-                Event.data,
+                *[
+                    fn.json_extract(Event.data, f"$.{k}").alias(f"data_{k}")
+                    for k in summary_data_keys
+                ],
                 fn.strftime(
                     "%Y-%m-%d",
                     fn.datetime(
@@ -969,7 +1004,7 @@ def events_summary(
                 Event.camera,
                 Event.label,
                 Event.sub_label,
-                Event.data,
+                *[fn.json_extract(Event.data, f"$.{k}") for k in summary_data_keys],
                 (Event.start_time + period_offset).cast("int") / (3600 * 24),
                 Event.zones,
             )
@@ -981,7 +1016,7 @@ def events_summary(
                 g.camera,
                 g.label,
                 g.sub_label,
-                json.dumps(g.data, sort_keys=True) if g.data is not None else None,
+                tuple(getattr(g, f"data_{k}") for k in summary_data_keys),
                 g.day,
                 json.dumps(g.zones, sort_keys=True) if g.zones is not None else None,
             )
@@ -993,13 +1028,17 @@ def events_summary(
                     "camera": g.camera,
                     "label": g.label,
                     "sub_label": g.sub_label,
-                    "data": g.data,
+                    "data": {
+                        k: getattr(g, f"data_{k}")
+                        for k in summary_data_keys
+                        if getattr(g, f"data_{k}") is not None
+                    },
                     "day": g.day,
                     "zones": g.zones,
                     "count": int(g.count or 0),
                 }
 
-    return JSONResponse(content=sorted(grouped.values(), key=lambda x: x["day"]))
+    return sorted(grouped.values(), key=lambda x: x["day"])
 
 
 @router.get(
