@@ -58,6 +58,9 @@ from frigate.util.object import create_empty_regions_grid
 logger = logging.getLogger(__name__)
 
 
+# recording segments are never longer than this; used to bound overlap queries
+MAX_SEGMENT_SECONDS = 3600
+
 router = APIRouter(tags=[Tags.media])
 
 
@@ -484,6 +487,8 @@ async def recording_clip(
             | ((start_ts > Recordings.start_time) & (end_ts < Recordings.end_time))
         )
         .where(Recordings.camera == camera_name)
+        # lets the (camera, start_time) index bound the range
+        .where(Recordings.start_time >= start_ts - MAX_SEGMENT_SECONDS)
         .order_by(Recordings.start_time.asc())
     )
 
@@ -580,6 +585,8 @@ def vod_ts(
             | ((start_ts > Recordings.start_time) & (end_ts < Recordings.end_time))
         )
         .where(Recordings.camera == camera_name)
+        # lets the (camera, start_time) index bound the range
+        .where(Recordings.start_time >= start_ts - MAX_SEGMENT_SECONDS)
         .order_by(Recordings.start_time.asc())
         .iterator()
     )
