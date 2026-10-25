@@ -3,7 +3,8 @@
 import logging
 import queue
 import time
-from datetime import UTC, datetime
+import zlib
+from datetime import UTC, datetime, timedelta
 from multiprocessing import Queue
 from multiprocessing.synchronize import Event as MpEvent
 from typing import Any
@@ -190,7 +191,12 @@ def process_frames(
     region_grid: list[list[dict[str, Any]]],
     exit_on_empty: bool = False,
 ):
-    next_region_update = get_tomorrow_at_time(2)
+    # spread cameras across 02:00-03:00 so the grid rebuilds don't all queue
+    # in the dispatcher at once
+    region_update_offset = timedelta(
+        seconds=zlib.crc32(camera_config.name.encode()) % 3600
+    )
+    next_region_update = get_tomorrow_at_time(2) + region_update_offset
     config_subscriber = CameraConfigUpdateSubscriber(
         None,
         {camera_config.name: camera_config},
@@ -265,7 +271,7 @@ def process_frames(
 
         if datetime.now().astimezone(UTC) > next_region_update:
             region_grid = requestor.send_data(REQUEST_REGION_GRID, camera_config.name)
-            next_region_update = get_tomorrow_at_time(2)
+            next_region_update = get_tomorrow_at_time(2) + region_update_offset
 
         try:
             if exit_on_empty:
