@@ -31,6 +31,9 @@ from frigate.util.time import get_dst_transitions
 
 logger = logging.getLogger(__name__)
 
+# recording segments are never longer than this; used to bound overlap queries
+MAX_SEGMENT_SECONDS = 3600
+
 router = APIRouter(tags=[Tags.recordings])
 
 
@@ -103,7 +106,7 @@ def all_recordings_summary(
             Recordings.select(day_expr.alias("day_idx"))
             .where(
                 (Recordings.camera << camera_list)
-                & (Recordings.end_time >= period_start)
+                & (Recordings.start_time >= period_start)
                 & (Recordings.start_time <= period_end)
             )
             .distinct()
@@ -166,7 +169,7 @@ def recordings_summary(camera_name: str, timezone: str = "utc"):
             )
             .where(
                 (Recordings.camera == camera_name)
-                & (Recordings.end_time >= period_start)
+                & (Recordings.start_time >= period_start)
                 & (Recordings.start_time <= period_end)
             )
             .group_by((Recordings.start_time + period_offset).cast("int") / 3600)
@@ -244,6 +247,8 @@ def recordings(
         .where(
             Recordings.camera == camera_name,
             Recordings.end_time >= after,
+            # lets the (camera, start_time) index bound the range
+            Recordings.start_time >= after - MAX_SEGMENT_SECONDS,
             Recordings.start_time <= before,
         )
         .order_by(Recordings.start_time)
@@ -283,7 +288,9 @@ def no_recordings(
     scale = params.scale
 
     clauses = [
-        (Recordings.end_time >= after) & (Recordings.start_time <= before),
+        (Recordings.end_time >= after)
+        & (Recordings.start_time >= after - MAX_SEGMENT_SECONDS)
+        & (Recordings.start_time <= before),
         (Recordings.camera << camera_list),
     ]
 

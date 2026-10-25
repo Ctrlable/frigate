@@ -40,6 +40,9 @@ from frigate.util.time import get_dst_transitions
 
 logger = logging.getLogger(__name__)
 
+# recording segments are never longer than this; used to bound overlap queries
+MAX_SEGMENT_SECONDS = 3600
+
 router = APIRouter(tags=[Tags.review])
 
 
@@ -566,6 +569,8 @@ def delete_reviews(body: ReviewModifyMultipleBody):
                 )
             )
             .where(Recordings.camera == camera_name)
+            # lets the (camera, start_time) index bound the range
+            .where(Recordings.start_time >= start_time - MAX_SEGMENT_SECONDS)
             .dicts()
             .iterator()
         )

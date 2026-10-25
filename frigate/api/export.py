@@ -81,6 +81,9 @@ from frigate.util.time import is_current_hour
 
 logger = logging.getLogger(__name__)
 
+# recording segments are never longer than this; used to bound overlap queries
+MAX_SEGMENT_SECONDS = 3600
+
 router = APIRouter(tags=[Tags.export])
 
 
@@ -176,6 +179,8 @@ def _validate_export_source(
                 )
             )
             .where(Recordings.camera == camera_name)
+            # lets the (camera, start_time) index bound the range
+            .where(Recordings.start_time >= start_time - MAX_SEGMENT_SECONDS)
             .count()
         )
 
@@ -237,6 +242,8 @@ def _get_item_recording_export_errors(
             Recordings.select(Recordings.start_time, Recordings.end_time)
             .where(
                 Recordings.camera == camera_name,
+                # lets the (camera, start_time) index bound the range
+                Recordings.start_time >= min_start - MAX_SEGMENT_SECONDS,
                 Recordings.start_time.between(min_start, max_end)
                 | Recordings.end_time.between(min_start, max_end)
                 | (
