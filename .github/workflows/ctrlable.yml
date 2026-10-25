@@ -46,10 +46,32 @@ jobs:
             --build-arg BASE="$BASE" --build-arg VERSION="$(cat docker/ctrlable/VERSION)" \
             -t frigate:test .
 
+      - name: Upstream's suite on the upstream image (baseline)
+        run: |
+          # a few upstream tests fail outside upstream's devcontainer (e.g.
+          # they expect nothing on 127.0.0.1:1984 to raise); record which
+          docker run --rm --entrypoint= --workdir=/opt/frigate \
+            -v "$PWD/frigate/test:/opt/frigate/frigate/test:ro" \
+            "$BASE" python3 -u -m unittest > base.log 2>&1 || true
+          grep -E '^(FAIL|ERROR): ' base.log | grep -v test_ctrlable_ | sort -u > base.failed || true
+          grep -E '^Ran [0-9]+ tests' base.log
+          echo "failing on upstream:"; cat base.failed
+
       - name: Upstream and Ctrlable tests on our image
         run: |
           docker run --rm --entrypoint= --workdir=/opt/frigate frigate:test \
-            python3 -u -m unittest
+            python3 -u -m unittest > ours.log 2>&1 || true
+          grep -E '^Ran [0-9]+ tests' ours.log
+          grep -E '^(FAIL|ERROR): ' ours.log | sort -u > ours.failed || true
+          # nothing that passes on upstream may fail on ours, and none of ours
+          new=$(comm -13 base.failed ours.failed)
+          if [ -n "$new" ]; then
+            echo "::error::fail on our image but not on upstream:"; echo "$new"
+            grep -A30 -F "$(echo "$new" | head -1)" ours.log | head -60
+            exit 1
+          fi
+          grep -qE '^Ran [0-9]+ tests' ours.log
+          echo "no regressions; failing on both: $(wc -l < ours.failed)"
 
       - name: Reports our version
         run: |
