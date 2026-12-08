@@ -1,7 +1,7 @@
 # Ctrlable Frigate
 
-Upstream Frigate with the fixes we run in production. Branch `ctrlable/0.18`
-is upstream `v0.18.0` plus one commit per fix; the image is upstream's
+Upstream Frigate with the fixes we run in production. Branch `ctrlable/0.18.4`
+is upstream `v0.18.4` plus one commit per fix; the image is upstream's
 release image with this branch's `frigate/` source on top, published as
 `ghcr.io/ctrlable/frigate:<docker/ctrlable/VERSION>` (amd64, arm64).
 
@@ -22,17 +22,17 @@ release image with this branch's `frigate/` source on top, published as
 
 In the compose file, replace the image line:
 
-    image: ghcr.io/ctrlable/frigate:0.18.0-ctrlable.1
+    image: ghcr.io/ctrlable/frigate:0.18.4-ctrlable.1
 
 Config, volumes and the database are unchanged; going back is the same
-one-line change to `ghcr.io/blakeblackshear/frigate:0.18.0`.
+one-line change to `ghcr.io/blakeblackshear/frigate:0.18.4`.
 
 ## Release
 
 1. Commit to `ctrlable/0.18` (one commit per fix, with a test under
    `frigate/test/test_ctrlable_*.py` that fails on upstream; add it to the
    list in `.github/workflows/ctrlable.yml`).
-2. Bump `docker/ctrlable/VERSION` (`0.18.0-ctrlable.N`). A version that is
+2. Bump `docker/ctrlable/VERSION` (`0.18.4-ctrlable.N`). A version that is
    already published is never overwritten.
 3. CI runs upstream's whole unittest suite on our image, then publishes.
 

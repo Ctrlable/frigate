@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 env:
-  BASE: ghcr.io/blakeblackshear/frigate:0.18.0
+  BASE: ghcr.io/blakeblackshear/frigate:0.18.4
   IMAGE: ghcr.io/ctrlable/frigate
 
 jobs:

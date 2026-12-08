@@ -1,7 +1,7 @@
 # Ctrlable build: upstream's release image with our patched Python source on
 # top. Only frigate/ differs from upstream on this branch, so the web UI,
 # ffmpeg, go2rtc and detector runtimes are upstream's own.
-ARG BASE=ghcr.io/blakeblackshear/frigate:0.18.0
+ARG BASE=ghcr.io/blakeblackshear/frigate:0.18.4
 FROM ${BASE}
 ARG VERSION
 COPY frigate/ /opt/frigate/frigate/
