@@ -185,7 +185,7 @@ async def camera_ptz_info(request: Request, camera_name: str):
     dependencies=[Depends(require_camera_access)],
     description="Returns the latest frame from the specified camera in the requested format (jpg, png, webp). Falls back to preview frames if the camera is offline.",
 )
-def latest_frame(
+async def latest_frame(
     request: Request,
     camera_name: str,
     extension: Extension,
@@ -580,7 +580,7 @@ async def recording_clip(
     dependencies=[Depends(require_camera_access)],
     description="Returns an HLS playlist for the specified timestamp-range on the specified camera. Append /master.m3u8 or /index.m3u8 for HLS playback.",
 )
-def vod_ts(
+async def vod_ts(
     camera_name: str,
     start_ts: float,
     end_ts: float,
@@ -748,7 +748,7 @@ async def vod_hour(
     start_ts = start_date.timestamp()
     end_ts = end_date.timestamp()
 
-    return await asyncio.to_thread(vod_ts, camera_name, start_ts, end_ts)
+    return await vod_ts(camera_name, start_ts, end_ts)
 
 
 @router.get(
@@ -780,7 +780,7 @@ async def vod_event(
         if event.end_time is None
         else (event.end_time + padding)
     )
-    vod_response = await asyncio.to_thread(vod_ts, event.camera, event.start_time - padding, end_ts)
+    vod_response = await vod_ts(event.camera, event.start_time - padding, end_ts)
 
     # If the recordings are not found and the event started more than 5 minutes ago, set has_clip to false
     if (
@@ -804,7 +804,7 @@ async def vod_clip(
     start_ts: float,
     end_ts: float,
 ):
-    return await asyncio.to_thread(vod_ts, camera_name, start_ts, end_ts, force_discontinuity=True)
+    return await vod_ts(camera_name, start_ts, end_ts, force_discontinuity=True)
 
 
 @router.get(

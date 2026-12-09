@@ -105,8 +105,14 @@ def create_fastapi_app(
                 status_code=401,
             )
 
+        if database.is_closed():
+            database.connect()
+
         response = await call_next(request)
 
+        # After request https://stackoverflow.com/a/75487519
+        if not database.is_closed():
+            database.close()
         return response
 
     @app.on_event("startup")
