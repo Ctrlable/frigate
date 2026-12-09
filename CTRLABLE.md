@@ -14,9 +14,10 @@ release image with this branch's `frigate/` source on top, published as
 | feat(video): reconnect when reachable | TCP probe every 5 s while failing; restart at once when it answers | reconnect 11–50 s → 0–3 s (tests) |
 | fix(video): stagger region-grid rebuild | crc32(name) % 3600 s after 02:00 | nightly "No new recording segments" on 72 cameras → gone |
 | perf(db): 64 MB SQLite cache | per connection, ~18 connections | cache cap ~9 GB → ~1.2 GB |
-| fix(api): blocking DB work off the event loop | sync handlers as `def`, no per-request connect | API freezes gone |
 | perf(api): bounded recording queries | `start_time >= after - 3600` uses the index | /recordings 13–20 s → 0.2–2 s |
 | perf(api): cheaper /events/summary | group by the keys the UI reads; coalesced, 60 s cache | |
+| perf(api): /recordings/unavailable per camera, gap walk | backport of upstream #24011/#25068: one bounded lookup per camera, work proportional to recordings | wide range 6.6 s → ms (tests) |
+| perf(api): latest frame off the event loop | stays async; frame fetch, resize and encode via `asyncio.to_thread` (upstream discussion #25111) | |
 
 ## Install (Docker)
 
@@ -38,5 +39,9 @@ one-line change to `ghcr.io/blakeblackshear/frigate:0.18.4`.
 
 New upstream release: branch `ctrlable/<x.y>` from its tag, cherry-pick the
 fixes upstream hasn't merged, set `BASE` in the workflow.
+
+0.18.4-ctrlable.2 dropped "blocking DB work off the event loop" (sync handlers):
+upstream rejected it in #25205 (threadpool tokens, a 512 MB cache per worker
+connection) and fixed the slow queries themselves in 0.19.
 
 Upstream PRs are written and opened by Ron (Frigate's AI policy).

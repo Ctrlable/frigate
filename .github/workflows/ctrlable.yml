@@ -26,14 +26,18 @@ jobs:
         run: |
           docker pull -q "$BASE"
           for t in \
-            TestCaptureThreadSubscriber.test_capture_frames_creates_no_config_subscriber \
-            TestRestartBackoff.test_unreachable_camera_restarts_about_once_a_minute \
-            TestRestartBackoff.test_reachable_but_broken_stream_is_still_paced \
-            TestReconnectWhenReachable.test_reconnects_within_seconds_after_long_outage \
-            TestReconnectWhenReachable.test_probe_targets_the_camera_behind_go2rtc; do
+            test_ctrlable_watchdog.TestCaptureThreadSubscriber.test_capture_frames_creates_no_config_subscriber \
+            test_ctrlable_watchdog.TestRestartBackoff.test_unreachable_camera_restarts_about_once_a_minute \
+            test_ctrlable_watchdog.TestRestartBackoff.test_reachable_but_broken_stream_is_still_paced \
+            test_ctrlable_watchdog.TestReconnectWhenReachable.test_reconnects_within_seconds_after_long_outage \
+            test_ctrlable_watchdog.TestReconnectWhenReachable.test_probe_targets_the_camera_behind_go2rtc \
+            test_ctrlable_api.TestCtrlableApi.test_unavailable_queries_each_camera_by_index_range \
+            test_ctrlable_api.TestCtrlableApi.test_unavailable_wide_span_is_not_walked_bucket_by_bucket \
+            test_ctrlable_api.TestCtrlableApi.test_latest_frame_work_runs_off_the_event_loop; do
+            f="${t%%.*}.py"
             if docker run --rm --entrypoint= --workdir=/opt/frigate \
-                -v "$PWD/frigate/test/test_ctrlable_watchdog.py:/opt/frigate/frigate/test/test_ctrlable_watchdog.py:ro" \
-                "$BASE" python3 -m unittest -q "frigate.test.test_ctrlable_watchdog.$t" >/dev/null 2>&1; then
+                -v "$PWD/frigate/test/$f:/opt/frigate/frigate/test/$f:ro" \
+                "$BASE" python3 -m unittest -q "frigate.test.$t" >/dev/null 2>&1; then
               echo "::error::$t passes on upstream, so it does not test our patch"
               exit 1
             fi
