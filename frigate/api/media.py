@@ -191,6 +191,20 @@ async def latest_frame(
     extension: Extension,
     params: MediaLatestFrameQueryParams = Depends(),
 ):
+    # The most polled endpoint: stay async so it never holds one of the
+    # sync threadpool's tokens, but fetch, resize and encode the frame in a
+    # worker thread so the event loop keeps serving other requests.
+    return await asyncio.to_thread(
+        _latest_frame, request, camera_name, extension, params
+    )
+
+
+def _latest_frame(
+    request: Request,
+    camera_name: str,
+    extension: Extension,
+    params: MediaLatestFrameQueryParams,
+):
     frame_processor: TrackedObjectProcessor = request.app.detected_frames_processor
     draw_options = {
         "bounding_boxes": params.bbox,
